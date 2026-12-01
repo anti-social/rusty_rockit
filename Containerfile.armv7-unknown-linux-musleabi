@@ -1,0 +1,10 @@
+FROM ghcr.io/cross-rs/armv7-unknown-linux-musleabi:main
+
+# The Goke vendor libraries (goke-sys) are built against uClibc and list
+# libc.so.0, libdl.so.0, libm.so.0 and ld-uClibc.so.0 in DT_NEEDED. OpenIPC
+# resolves these names to musl on the camera, map them the same way in the
+# sysroot so the linker finds them instead of warning about each one.
+RUN cd /x-tools/arm-unknown-linux-musleabi/arm-unknown-linux-musleabi/sysroot/usr/lib \
+    && for name in libc.so.0 libdl.so.0 libm.so.0 ld-uClibc.so.0; do \
+        ln -sf libc.so "$name"; \
+    done

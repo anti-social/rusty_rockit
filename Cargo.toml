@@ -4,6 +4,7 @@ members = [
     "rockit-bindings",
     "rockit-stub",
     "rockit-sys",
+    "goke-sys",
 ]
 
 [package]
