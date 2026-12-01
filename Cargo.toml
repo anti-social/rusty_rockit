@@ -13,14 +13,16 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["mpi", "aiq"]
-mpi = ["rockit-sys/mpi"]
-aiq = ["rockit-sys/aiq"]
+default = ["rockit", "aiq"]
+# Backend, exactly one must be enabled. Rockchip Rockit MPI (RV1103/RV1106)
+rockit = ["dep:rockit-sys", "rockit-sys/mpi"]
+# Rockchip ISP control (rkaiq)
+aiq = ["rockit", "rockit-sys/aiq"]
 
 [dependencies]
 env_logger = "0.11"
 log = "0.4"
-rockit-sys = { path = "rockit-sys" }
+rockit-sys = { path = "rockit-sys", default-features = false, optional = true }
 snafu = "0.9"
 
 [profile.release]

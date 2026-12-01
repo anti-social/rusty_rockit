@@ -1,15 +1,11 @@
 use std::marker::PhantomData;
-use std::mem::MaybeUninit;
 use std::rc::Rc;
-use std::slice;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
-use crate::{
-    AcquiredResource, ChannelBind, Error, PixelFormat, ResourceManager, RockitMpi,
-    ffi, rk_check_err, rk_log_err
-};
-use crate::mb::{MbFrame, MbFrameInner, MbFrameOwned};
+pub(crate) use crate::backend::vpss::{VpssChannelInner, VpssFrameInner, VpssGroupInner};
+use crate::backend::Endpoint;
+use crate::{ChannelBind, Error, PixelFormat, RockitMpi};
+use crate::mb::{MbFrame, MbFrameOwned};
 use crate::vi::{CameraInner, ViChannel, ViChannelInner, ViChannelOwned};
 
 #[derive(Debug, Clone, Copy)]
@@ -49,110 +45,13 @@ pub mod state {
     }
 }
 
-pub struct VpssGroupInner {
-    id: i32,
-    state: AtomicU8,
-    channels: ResourceManager,
-    _resource: AcquiredResource,
-}
-
-impl Drop for VpssGroupInner {
-    fn drop(&mut self) {
-        if self.state.load(Ordering::Relaxed) == state::Runtime::Started as u8 {
-            log::debug!("Stopping VPSS group [id = {}]", self.id);
-            unsafe {
-                rk_log_err!(
-                    ffi::RK_MPI_VPSS_StopGrp(self.id),
-                    "Error stopping VPSS group"
-                );
-            }
-        }
-        log::debug!("Destroying VPSS group [id = {}]", self.id);
-        unsafe {
-            rk_log_err!(
-                ffi::RK_MPI_VPSS_DestroyGrp(self.id),
-                "Error destroying VPSS group"
-            );
-        }
-    }
-}
-
-impl VpssGroupInner {
-    fn new(
-        resource: AcquiredResource, cfg: &VpssGroupConfig
-    ) -> Result<Self, Error> {
-        let id = resource.id as i32;
-        unsafe {
-            let attrs = ffi::rkVPSS_GRP_ATTR_S {
-                u32MaxW: cfg.max_width as _,
-                u32MaxH: cfg.max_height as _,
-                enPixelFormat: cfg.pixel_format.native_format(),
-                enDynamicRange: ffi::rkDYNAMIC_RANGE_E_DYNAMIC_RANGE_SDR8,
-                stFrameRate: ffi::rkFRAME_RATE_CTRL_S {
-                    s32SrcFrameRate: -1,
-                    s32DstFrameRate: -1,
-                },
-                enCompressMode: ffi::rkCOMPRESS_MODE_E_COMPRESS_MODE_NONE,
-            };
-            rk_check_err!(ffi::RK_MPI_VPSS_CreateGrp(id, &attrs as *const _));
-        }
-        Ok(Self {
-            id,
-            state: AtomicU8::new(state::Runtime::Initialized as u8),
-            channels: ResourceManager::new(
-                format!("vpss_channel:{id}"), ffi::VPSS_MAX_CHN_NUM as usize
-            ),
-            _resource: resource,
-        })
-    }
-
-    fn channel(
-        &self, cfg: &VpssChannelConfig
-    ) -> Result<VpssChannelInner, Error> {
-        let channel = self.channels.acqure()?;
-        VpssChannelInner::new(channel, self.id, cfg)
-    }
-    
-    fn start(&self) -> Result<(), Error> {
-        unsafe {
-            rk_check_err!(ffi::RK_MPI_VPSS_StartGrp(self.id));
-        }
-        self.state.store(state::Runtime::Started as u8, Ordering::Relaxed);
-        Ok(())
-    }
-
-    /// VI feeds the whole group: as a bind destination VPSS is addressed by
-    /// `s32DevId` = group id, with `s32ChnId` = 0.
-    fn bind_vi(&self, vi_pipe_id: i32, vi_channel_id: i32) -> Result<ChannelBind, Error> {
-        let src_channel = ffi::rkMPP_CHN_S {
-            enModId: ffi::rkMOD_ID_E_RK_ID_VI,
-            s32DevId: vi_pipe_id,
-            s32ChnId: vi_channel_id,
-        };
-        let dst_channel = ffi::rkMPP_CHN_S {
-            enModId: ffi::rkMOD_ID_E_RK_ID_VPSS,
-            s32DevId: self.id,
-            s32ChnId: 0,
-        };
-        ChannelBind::new(src_channel, dst_channel)
-    }
-
-    pub(crate) fn send_frame(
-        &self, pipe_id: i32, frame: &mut MbFrameInner, timeout: Duration
-    ) -> Result<(), Error> {
-        log::trace!("Sending VPSS frame [group = {}]", self.id);
-        unsafe {
-            rk_check_err!(
-                ffi::RK_MPI_VPSS_SendFrame(
-                    self.id,
-                    pipe_id,
-                    frame.frame() as *const _,
-                    timeout.as_millis() as i32,
-                )
-            );
-        }
-        Ok(())
-    }
+/// VI feeds the whole group: as a bind destination VPSS is addressed by the group
+/// id with channel 0.
+fn bind_vi(group: &VpssGroupInner, vi_pipe_id: i32, vi_channel_id: i32) -> Result<ChannelBind, Error> {
+    ChannelBind::new(
+        Endpoint::Vi { pipe: vi_pipe_id, channel: vi_channel_id },
+        Endpoint::Vpss { group: group.id(), channel: 0 },
+    )
 }
 
 pub struct VpssGroup<'a, S> {
@@ -163,7 +62,7 @@ pub struct VpssGroup<'a, S> {
 
 impl<'a, S> VpssGroup<'a, S> {
     pub fn id(&self) -> i32 {
-        self.inner.id
+        self.inner.id()
     }
 
     pub fn channel(
@@ -219,7 +118,7 @@ impl<'a> VpssGroup<'a, state::Started> {
     pub fn bind_vi<'s, 'b>(
         &'s self, vi_channel: &'b ViChannel
     ) -> Result<VpssViBind<'s, 'b>, Error> {
-        self.inner.bind_vi(vi_channel.pipe_id(), vi_channel.id())
+        bind_vi(&self.inner, vi_channel.pipe_id(), vi_channel.id())
             .map(|inner| VpssViBind {
                 _inner: inner,
                 _group: &self.inner,
@@ -236,7 +135,7 @@ pub struct VpssGroupOwned<S> {
 
 impl<S> VpssGroupOwned<S> {
     pub fn id(&self) -> i32 {
-        self.inner.id
+        self.inner.id()
     }
 
     pub fn channel(
@@ -271,7 +170,7 @@ impl VpssGroupOwned<state::Started> {
     }
 
     pub fn bind_vi(&self, vi_channel: &ViChannelOwned) -> Result<VpssViBindOwned, Error> {
-        self.inner.bind_vi(vi_channel.pipe_id(), vi_channel.id())
+        bind_vi(&self.inner, vi_channel.pipe_id(), vi_channel.id())
             .map(|inner| VpssViBindOwned {
                 _inner: inner,
                 _group: Rc::clone(&self.inner),
@@ -293,121 +192,6 @@ pub mod channel_state {
     }
 }
 
-pub(crate) struct VpssChannelInner {
-    id: i32,
-    group_id: i32,
-    state: AtomicU8,
-    _resource: AcquiredResource,
-}
-
-impl Drop for VpssChannelInner {
-    fn drop(&mut self) {
-        if self.state.load(Ordering::Relaxed) == channel_state::Runtime::Enabled as u8 {
-            if let Err(e) = self.disable() {
-                log::error!(
-                    "Error disabling VPSS channel [ group = {}, channel = {} ]: {e}",
-                    self.group_id, self.id
-                );
-            }
-        }
-    }
-}
-
-impl VpssChannelInner {
-    fn new(
-        resource: AcquiredResource,
-        group_id: i32,
-        cfg: &VpssChannelConfig,
-    ) -> Result<Self, Error> {
-        let channel_id = resource.id as i32;
-        unsafe {
-            let channel_attrs = ffi::rkVPSS_CHN_ATTR_S {
-                enChnMode: ffi::rkVPSS_CHN_MODE_E_VPSS_CHN_MODE_USER,
-                u32Width: cfg.width as _,
-                u32Height: cfg.height as _,
-                enVideoFormat: ffi::rkVIDEO_FORMAT_E_VIDEO_FORMAT_LINEAR,
-                enPixelFormat: cfg.pixel_format.native_format(),
-                enDynamicRange: ffi::rkDYNAMIC_RANGE_E_DYNAMIC_RANGE_SDR8,
-                enCompressMode: ffi::rkCOMPRESS_MODE_E_COMPRESS_MODE_NONE,
-                stFrameRate: ffi::rkFRAME_RATE_CTRL_S {
-                    s32SrcFrameRate: -1,
-                    s32DstFrameRate: -1,
-                },
-                bMirror: cfg.mirror as _,
-                bFlip: cfg.flip as _,
-                u32Depth: cfg.queue_size as _,
-                stAspectRatio: ffi::rkASPECT_RATIO_S {
-                    enMode: ffi::rkASPECT_RATIO_E_ASPECT_RATIO_NONE,
-                    u32BgColor: 0,
-                    stVideoRect: ffi::rkRECT_S {
-                        s32X: 0,
-                        s32Y: 0,
-                        u32Width: 0,
-                        u32Height: 0,
-                    }
-                },
-                u32FrameBufCnt: cfg.frame_buffer_count as _,
-            };
-            rk_check_err!(
-                ffi::RK_MPI_VPSS_SetChnAttr(group_id, channel_id, &channel_attrs as *const _)
-            );
-        }
-        Ok(VpssChannelInner {
-            id: channel_id,
-            group_id: group_id,
-            state: AtomicU8::new(channel_state::Runtime::Disabed as _),
-            _resource: resource,
-        })
-    }
-    
-    fn enable(&self) -> Result<(), Error> {
-        log::debug!(
-            "Enabling VPSS channel [group = {}, channel = {}]", self.group_id, self.id
-        );
-        unsafe {
-            rk_check_err!(
-                ffi::RK_MPI_VPSS_EnableChn(self.group_id, self.id)
-            );
-        }
-        self.state.store(channel_state::Runtime::Enabled as u8, Ordering::Relaxed);
-        Ok(())
-    }
-
-    fn disable(&self) -> Result<(), Error> {
-        log::debug!(
-            "Disabling VPSS channel [group = {}, channel = {}]", self.group_id, self.id
-        );
-        unsafe {
-            rk_check_err!(
-                ffi::RK_MPI_VPSS_DisableChn(self.group_id, self.id)
-            );
-        }
-        self.state.store(channel_state::Runtime::Disabed as u8, Ordering::Relaxed);
-        Ok(())
-    }
-
-    fn get_frame(&self, timeout: Duration) -> Result<VpssFrameInner, Error> {
-        log::trace!(
-            "Getting VPSS channel frame [group = {}, channel = {}]",
-            self.group_id, self.id
-        );
-        let frame = unsafe {
-            let mut frame = MaybeUninit::zeroed();
-            rk_check_err!(
-                ffi::RK_MPI_VPSS_GetChnFrame(
-                    self.group_id, self.id, frame.as_mut_ptr(), timeout.as_millis() as i32
-                )
-            );
-            frame.assume_init()
-        };
-        Ok(VpssFrameInner {
-            frame,
-            group_id: self.group_id,
-            channel_id: self.id,
-        })
-    }
-}
-
 pub struct VpssChannel<'a, S> {
     pub(crate) inner: VpssChannelInner,
     pub(crate) group: &'a VpssGroupInner,
@@ -417,11 +201,11 @@ pub struct VpssChannel<'a, S> {
 
 impl<'a, S> VpssChannel<'a, S> {
     pub fn id(&self) -> i32 {
-        self.inner.id
+        self.inner.id()
     }
 
     pub fn group_id(&self) -> i32 {
-        self.inner.group_id
+        self.inner.group_id()
     }
 }
 
@@ -468,11 +252,11 @@ pub struct VpssChannelOwned<S> {
 
 impl<S> VpssChannelOwned<S> {
     pub fn id(&self) -> i32 {
-        self.inner.id
+        self.inner.id()
     }
 
     pub fn group_id(&self) -> i32 {
-        self.inner.group_id
+        self.inner.group_id()
     }
     
     pub fn enable(self) -> Result<VpssChannelOwned<channel_state::Enabled>, Error> {
@@ -525,47 +309,6 @@ pub struct VpssViBindOwned {
     _mpi: RockitMpi,
 }
 
-struct VpssFrameInner {
-    frame: ffi::rkVIDEO_FRAME_INFO_S,
-    group_id: i32,
-    channel_id: i32,
-}
-
-impl Drop for VpssFrameInner {
-    fn drop(&mut self) {
-        log::trace!(
-            "Releasing VPSS frame [group = {}, channel = {}]",
-            self.group_id,
-            self.channel_id,
-        );
-        unsafe {
-            rk_log_err!(
-                ffi::RK_MPI_VPSS_ReleaseChnFrame(
-                    self.group_id, self.channel_id, &self.frame as *const _
-                ),
-                "Error releasing VPSS frame"
-            );
-        }
-    }
-}
-
-impl VpssFrameInner {
-    pub fn data(&self) -> Result<&[u8], Error> {
-        let frame = self.frame;
-        let data = unsafe {
-            let data_ptr = ffi::RK_MPI_MB_Handle2VirAddr(frame.stVFrame.pMbBlk);
-            if data_ptr.is_null() {
-                return Err(Error::InvalidFramePointer);
-            }
-            slice::from_raw_parts(
-                data_ptr as *const u8,
-                frame.stVFrame.u32Width as usize * frame.stVFrame.u32Height as usize * 3 / 2
-            )
-        };
-        Ok(data)
-    }
-}
-
 pub struct VpssFrame<'a> {
     inner: VpssFrameInner,
     _channel: &'a VpssChannelInner,
@@ -575,11 +318,11 @@ pub struct VpssFrame<'a> {
 
 impl<'a> VpssFrame<'a> {
     pub fn width(&self) -> u32 {
-        self.inner.frame.stVFrame.u32Width
+        self.inner.width()
     }
 
     pub fn height(&self) -> u32 {
-        self.inner.frame.stVFrame.u32Height
+        self.inner.height()
     }
 
     pub fn data(&self) -> Result<&[u8], Error> {
@@ -596,11 +339,11 @@ pub struct VpssFrameOwned {
 
 impl VpssFrameOwned {
     pub fn width(&self) -> u32 {
-        self.inner.frame.stVFrame.u32Width
+        self.inner.width()
     }
 
     pub fn height(&self) -> u32 {
-        self.inner.frame.stVFrame.u32Height
+        self.inner.height()
     }
 
     pub fn data(&self) -> Result<&[u8], Error> {
