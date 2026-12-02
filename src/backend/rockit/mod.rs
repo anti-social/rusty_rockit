@@ -10,7 +10,7 @@ pub(crate) mod vpss;
 use rockit_sys::mpi as ffi;
 
 use super::Endpoint;
-use crate::{Error, PixelFormat, mpi_check};
+use crate::{Error, MpiConfig, PixelFormat, mpi_check};
 
 pub(crate) const MAX_CAMERAS: usize = ffi::VI_MAX_DEV_NUM as usize;
 pub(crate) const MAX_VENC_CHANNELS: usize = ffi::VENC_MAX_CHN_NUM as usize;
@@ -23,11 +23,14 @@ pub(crate) const fn rk_def_err(module: i32, level: i32, errid: i32) -> i32 {
     RK_ERR_APPID as i32 | ((module) << 16 ) | ((level) << 13) | (errid)
 }
 
-pub(crate) fn sys_init() -> Result<(), Error> {
+/// Nothing to keep: Rockit finds the sensor through V4L2
+pub(crate) struct SysContext;
+
+pub(crate) fn sys_init(_cfg: &MpiConfig) -> Result<SysContext, Error> {
     unsafe {
         mpi_check!(ffi::RK_MPI_SYS_Init());
     }
-    Ok(())
+    Ok(SysContext)
 }
 
 pub(crate) fn sys_exit() -> Result<(), Error> {

@@ -53,7 +53,7 @@ pub struct Camera<'a> {
 impl<'a> Camera<'a> {
     pub(crate) fn new(mpi: &'a RockitMpi, camera_id: CameraId) -> Result<Self, Error> {
         let resource = mpi.cameras.acqure_specific(camera_id as usize)?;
-        let inner = CameraInner::new(resource)?;
+        let inner = CameraInner::new(resource, mpi.context())?;
         Ok(Self { _mpi: mpi, inner })
     }
 

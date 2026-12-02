@@ -16,11 +16,13 @@ use crate::util::align2;
 pub mod state {
     pub struct Initialized;
     impl Initialized {
+        #[cfg_attr(not(feature = "rockit"), allow(dead_code))] // Not used by the goke placeholders
         pub(crate) const VALUE: u8 = 0;
     }
 
     pub struct Started;
     impl Started {
+        #[cfg_attr(not(feature = "rockit"), allow(dead_code))] // Not used by the goke placeholders
         pub(crate) const VALUE: u8 = 1;
     }
 }
@@ -43,6 +45,7 @@ impl VencConfig {
         (bytes_per_pixel * align2(self.width as u32) * align2(self.height as u32)).ceil()
     }
     
+    #[cfg_attr(not(feature = "rockit"), allow(dead_code))] // Not used by the goke placeholders
     pub(crate) fn calc_buffer_size(&self) -> u32 {
         min(
             self.codec.max_bitrate() / 8 / self.codec.framerate() as u32

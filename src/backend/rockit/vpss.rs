@@ -6,7 +6,7 @@ use std::time::Duration;
 use rockit_sys::mpi as ffi;
 
 use super::mb::MbFrameInner;
-use super::pixel_format;
+use super::{SysContext, pixel_format};
 use crate::vpss::{VpssChannelConfig, VpssGroupConfig, channel_state, state};
 use crate::{AcquiredResource, Error, ResourceManager, mpi_check, mpi_log_err};
 
@@ -40,7 +40,7 @@ impl Drop for VpssGroupInner {
 
 impl VpssGroupInner {
     pub(crate) fn new(
-        resource: AcquiredResource, cfg: &VpssGroupConfig
+        resource: AcquiredResource, cfg: &VpssGroupConfig, _context: &SysContext
     ) -> Result<Self, Error> {
         let id = resource.id as i32;
         unsafe {

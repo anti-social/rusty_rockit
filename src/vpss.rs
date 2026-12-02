@@ -82,7 +82,7 @@ impl<'a> VpssGroup<'a, state::Initialized> {
     pub(crate) fn new(
         mpi: &'a RockitMpi, cfg: &VpssGroupConfig
     ) -> Result<VpssGroup<'a, state::Initialized>, Error> {
-        VpssGroupInner::new(mpi.vpss_groups.acqure()?, cfg)
+        VpssGroupInner::new(mpi.vpss_groups.acqure()?, cfg, mpi.context())
             .map(|inner| VpssGroup {
                 inner: inner,
                 _mpi: mpi,

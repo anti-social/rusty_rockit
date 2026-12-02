@@ -13,17 +13,29 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["rockit", "aiq"]
+default = []
 # Backend, exactly one must be enabled. Rockchip Rockit MPI (RV1103/RV1106)
 rockit = ["dep:rockit-sys", "rockit-sys/mpi"]
 # Rockchip ISP control (rkaiq)
 aiq = ["rockit", "rockit-sys/aiq"]
+# Backend: Goke GK7205V200/V300 MPI (OpenIPC), target armv7-unknown-linux-musleabi
+goke = ["dep:goke-sys", "goke-sys/mpi", "goke-sys/isp", "dep:libc"]
+# Parsing OpenIPC sensor profiles: sensor::SensorConfig::from_openipc_ini
+openipc = ["dep:serde", "dep:config", "dep:rust-ini"]
 
 [dependencies]
 env_logger = "0.11"
 log = "0.4"
 rockit-sys = { path = "rockit-sys", default-features = false, optional = true }
 snafu = "0.9"
+goke-sys = { path = "goke-sys", default-features = false, optional = true }
+libc = { version = "0.2", optional = true }
+# OpenIPC sensor profiles (INI)
+serde = { version = "1", features = ["derive"], optional = true }
+config = { version = "0.15", default-features = false, features = ["ini"], optional = true }
+# Not used directly: config parses INI with rust-ini, the feature strips the
+# comments OpenIPC profiles put after values (`lane_id = 0|1|2|3 ;comment`)
+rust-ini = { version = "0.21", features = ["inline-comment"], optional = true }
 
 [profile.release]
 strip = true

@@ -5,6 +5,7 @@ use std::time::Duration;
 use rockit_sys::mpi as ffi;
 
 use super::rk_def_err;
+use super::SysContext;
 use crate::{AcquiredResource, Error, MPI_SUCCESS, mpi_check, mpi_log_err};
 
 const RK_ERR_VI_NOT_CONFIG: i32 = rk_def_err(
@@ -33,7 +34,7 @@ impl Drop for CameraInner {
 
 impl CameraInner {
     /// Enables the VI device with the id of the camera resource and binds its pipe
-    pub(crate) fn new(resource: AcquiredResource) -> Result<Self, Error> {
+    pub(crate) fn new(resource: AcquiredResource, _context: &SysContext) -> Result<Self, Error> {
         let dev_id = resource.id as i32;
         let dev = unsafe {
             let mut dev = MaybeUninit::zeroed();

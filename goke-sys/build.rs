@@ -29,6 +29,8 @@ const ISP_HEADERS: &[&str] = &[
     "gk_api_ae.h",
     "gk_api_awb.h",
     "mipi.h",
+    // ISP_SNS_OBJ_S, the interface of the sensor drivers (libsns_*.so)
+    "sns_ctrl.h",
 ];
 
 fn main() {
@@ -63,6 +65,9 @@ fn main() {
         // structs containing them (VPSS_NRX_V1_S, ...) stay correct.
         .opaque_type("tV1TFy")
         .opaque_type("tV1NRc")
+        // The sensor objects sns_ctrl.h declares are in the driver libraries,
+        // loaded at runtime with dlopen
+        .blocklist_var("stSns.*")
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .generate()
         .expect("Unable to generate bindings")
@@ -87,6 +92,45 @@ fn main() {
         }
 
         build_uclibc_compat(&manifest_dir, &out_dir);
+        alias_uclibc_libraries(&out_dir);
+    }
+}
+
+/// The uClibc libraries the vendor libraries list in DT_NEEDED. OpenIPC
+/// resolves these names to musl on the camera.
+const UCLIBC_LIBS: &[&str] = &["libc.so.0", "libdl.so.0", "libm.so.0", "ld-uClibc.so.0"];
+
+/// Maps the uClibc library names to musl at link time, the way OpenIPC does at
+/// run time. ld looks up the DT_NEEDED entries of the vendor libraries to check
+/// their undefined symbols, and warns about each name it can't find.
+///
+/// It doesn't search the `-L` directories for them, and the `-rpath-link`
+/// option that would tell it where to look can't be passed from a dependency.
+/// But ld skips a needed library it already links under that name. So empty
+/// libraries with the uClibc sonames are built and linked explicitly.
+/// Defining nothing, they resolve no symbol (musl's libc.so does), and
+/// `--as-needed` leaves them out of the program. Consumers don't need to
+/// change their sysroot, and the program needs nothing new at run time.
+fn alias_uclibc_libraries(out_dir: &std::path::Path) {
+    let compiler = cc::Build::new().get_compiler();
+    for name in UCLIBC_LIBS {
+        let stub = out_dir.join(name);
+        let status = compiler
+            .to_command()
+            .args(["-shared", "-nostdlib", "-x", "c", "/dev/null"])
+            .arg(format!("-Wl,-soname,{name}"))
+            .arg("-o")
+            .arg(&stub)
+            .status();
+        match status {
+            Ok(status) if status.success() => {
+                println!("cargo::rustc-link-lib=dylib:+verbatim={name}");
+            }
+            _ => println!(
+                "cargo::warning=Can't build a stub {name} with {}, the linker will warn about it",
+                compiler.path().display()
+            ),
+        }
     }
 }
 

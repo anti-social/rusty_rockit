@@ -5,6 +5,9 @@ use std::sync::{Arc, Mutex};
 /// Raw bindings of the backend's MPI
 #[cfg(feature = "rockit")]
 pub use rockit_sys::mpi as ffi;
+/// Raw bindings of the backend's MPI
+#[cfg(all(feature = "goke", not(feature = "rockit")))]
+pub use goke_sys as ffi;
 use snafu::Snafu;
 
 mod backend;
@@ -15,6 +18,8 @@ pub mod encoder;
 pub use encoder::{CameraEncoder, SimpleEncoder};
 pub mod mb;
 use mb::MemBufferPool;
+pub mod sensor;
+pub use sensor::SensorConfig;
 pub mod venc;
 use venc::{VencChannel, VencConfig};
 pub mod vi;
@@ -73,7 +78,14 @@ pub enum Error {
     #[snafu(display("MPI lock is poisoned"))]
     LockPoisoned,
     #[snafu(display("MPI error code: {err:?}"))]
-    Mpi { err: MpiErr }
+    Mpi { err: MpiErr },
+    #[snafu(display("Not supported by the backend: {what}"))]
+    Unsupported { what: &'static str },
+    /// An OpenIPC sensor profile that can't be used (`openipc` feature)
+    #[snafu(display("Sensor configuration: {reason}"))]
+    SensorConfig { reason: String },
+    #[snafu(display("{what}: {message}"))]
+    Io { what: String, message: String },
 }
 
 /// Returns `Error::Mpi` from the enclosing function if the MPI call failed
@@ -81,6 +93,7 @@ macro_rules! mpi_check {
     ($fn:expr) => {
         let ret_code = $fn;
         if ret_code != crate::MPI_SUCCESS {
+            log::debug!("{} failed: {:#x}", stringify!($fn), ret_code);
             return Err(crate::Error::Mpi { err: crate::MpiErr::from_code(ret_code) });
         }
     };
@@ -167,9 +180,19 @@ impl Drop for AcquiredResource {
     }
 }
 
+/// MPI setup that has to be decided before anything is created
+#[derive(Clone, Debug, Default)]
+pub struct MpiConfig {
+    /// Goke: the camera sensor. VI takes its buffers from common pools that
+    /// are sized for it at init. Without a sensor there are no common pools
+    /// and no camera, VENC and memory buffers still work.
+    /// Rockit: ignored, the sensor is found through V4L2.
+    pub sensor: Option<SensorConfig>,
+}
+
 #[derive(Clone)]
 pub struct RockitMpi {
-    _inner: Arc<RockitSysInner>,
+    sys: Arc<RockitSysInner>,
     pub(crate) cameras: ResourceManager,
     pub(crate) venc_channels: ResourceManager,
     pub(crate) vpss_groups: ResourceManager,
@@ -177,14 +200,18 @@ pub struct RockitMpi {
 
 impl RockitMpi {
     pub fn init() -> Result<Self, Error> {
+        Self::init_with_config(&MpiConfig::default())
+    }
+
+    pub fn init_with_config(cfg: &MpiConfig) -> Result<Self, Error> {
         let mpi_sys_init = MPI_SYS_INIT.lock().unwrap();
         if mpi_sys_init.get().is_some() {
             return Err(Error::MpiAlreadyInitialized);
         }
-        backend::sys_init()?;
+        let context = backend::sys_init(cfg)?;
         let _ = mpi_sys_init.set(());
         Ok(Self {
-            _inner: Arc::new(RockitSysInner),
+            sys: Arc::new(RockitSysInner { context }),
             cameras: ResourceManager::new("camera".to_string(), backend::MAX_CAMERAS),
             venc_channels: ResourceManager::new(
                 "venc_channel".to_string(), backend::MAX_VENC_CHANNELS
@@ -197,6 +224,11 @@ impl RockitMpi {
 
     pub fn camera<'a>(&'a self, camera_id: CameraId) -> Result<Camera<'a>, Error> {
         Camera::new(self, camera_id)
+    }
+
+    /// What the backend set up at init
+    pub(crate) fn context(&self) -> &backend::SysContext {
+        &self.sys.context
     }
 
     pub fn venc_channel<'a>(
@@ -218,7 +250,9 @@ impl RockitMpi {
     }
 }
 
-struct RockitSysInner;
+struct RockitSysInner {
+    context: backend::SysContext,
+}
 
 impl Drop for RockitSysInner {
     fn drop(&mut self) {
