@@ -8,6 +8,7 @@ use rusty_rockit::venc::{Codec, H264Profile, H26xRateControl, StreamFrame, VencC
 use rusty_rockit::vpss::{FrameRateControl, VpssChannelConfig, VpssGroupConfig};
 use rusty_rockit::{MpiConfig, PixelFormat, RockitMpi};
 
+#[cfg(feature = "openipc")]
 mod common;
 
 /// Scale camera frames with VPSS: channel 0 is read with get_frame and its
@@ -38,7 +39,8 @@ pub struct Args {
     /// number of frames
     #[argh(option, short = 'n', default = "60")]
     frames: usize,
-    /// sensor profile, OpenIPC INI (Goke, `openipc` feature), e.g. /etc/sensors/imx335_fps.ini
+    #[cfg(feature = "openipc")]
+    /// sensor profile, OpenIPC INI (Goke), e.g. /etc/sensors/imx335_fps.ini
     #[argh(option, short = 's')]
     sensor_config: Option<PathBuf>,
     /// output file of the last channel 0 frame
@@ -54,7 +56,10 @@ fn main() {
     let args: Args = argh::from_env();
     let camera_id = args.camera_id.try_into().expect("Camera id");
 
+    #[cfg(feature = "openipc")]
     let sensor = common::load_sensor(args.sensor_config.as_deref());
+    #[cfg(not(feature = "openipc"))]
+    let sensor = None;
     let mpi = RockitMpi::init_with_config(&MpiConfig { sensor }).expect("MPI init");
     let cam = mpi.camera(camera_id).expect("Camera").into_owned();
     let pipe = cam.pipe();

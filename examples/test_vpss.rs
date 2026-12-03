@@ -1,10 +1,10 @@
 use core::time::Duration;
-use std::path::PathBuf;
 
 use argh::{FromArgValue, FromArgs};
 use rusty_rockit::{MpiConfig, PixelFormat, RockitMpi};
 use rusty_rockit::vpss::{FrameRateControl, VpssChannelConfig, VpssGroupConfig};
 
+#[cfg(feature = "openipc")]
 mod common;
 
 /// Send a gray frame from memory through VPSS and read it back
@@ -19,10 +19,11 @@ pub struct Args {
     /// output height
     #[argh(option, short = 'h', default = "1080")]
     height: u16,
-    /// sensor profile, OpenIPC INI (Goke, `openipc` feature): VPSS writes into
-    /// the common pool sized for the sensor
+    #[cfg(feature = "openipc")]
+    /// sensor profile, OpenIPC INI (Goke): VPSS writes into the common pool
+    /// sized for the sensor
     #[argh(option, short = 's')]
-    sensor_config: Option<PathBuf>,
+    sensor_config: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, FromArgValue)]
@@ -39,7 +40,10 @@ fn main() {
 
 fn run() -> Result<(), rusty_rockit::Error>{
     let args: Args = argh::from_env();
+    #[cfg(feature = "openipc")]
     let sensor = common::load_sensor(args.sensor_config.as_deref());
+    #[cfg(not(feature = "openipc"))]
+    let sensor = None;
     let mpi = RockitMpi::init_with_config(&MpiConfig { sensor })?;
 
     let pixel_format = match args.format {
