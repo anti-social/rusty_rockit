@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use goke_sys as ffi;
 
-use crate::sensor::{Bayer, SensorConfig};
+use crate::sensor::{Bayer, RawBits, SensorConfig};
 use super::frame::{ChannelFrame, FrameSource};
 use super::{mipi, timeout_ms};
 use super::SysContext;
@@ -33,11 +33,13 @@ pub(crate) const CHANNEL_DEPTH: u32 = 2;
 /// A frame of a VI channel, NV21 handed out as NV12
 pub(crate) type ViFrameInner = ChannelFrame;
 
-fn raw_format(bits: u32) -> (ffi::PIXEL_FORMAT_E, ffi::DATA_BITWIDTH_E) {
+fn raw_format(bits: RawBits) -> (ffi::PIXEL_FORMAT_E, ffi::DATA_BITWIDTH_E) {
     match bits {
-        8 => (ffi::PIXEL_FORMAT_E_PIXEL_FORMAT_RGB_BAYER_8BPP, ffi::DATA_BITWIDTH_E_DATA_BITWIDTH_8),
-        12 => (ffi::PIXEL_FORMAT_E_PIXEL_FORMAT_RGB_BAYER_12BPP, ffi::DATA_BITWIDTH_E_DATA_BITWIDTH_12),
-        _ => (ffi::PIXEL_FORMAT_E_PIXEL_FORMAT_RGB_BAYER_10BPP, ffi::DATA_BITWIDTH_E_DATA_BITWIDTH_10),
+        RawBits::Bits8 => (ffi::PIXEL_FORMAT_E_PIXEL_FORMAT_RGB_BAYER_8BPP, ffi::DATA_BITWIDTH_E_DATA_BITWIDTH_8),
+        RawBits::Bits10 => (ffi::PIXEL_FORMAT_E_PIXEL_FORMAT_RGB_BAYER_10BPP, ffi::DATA_BITWIDTH_E_DATA_BITWIDTH_10),
+        RawBits::Bits12 => (ffi::PIXEL_FORMAT_E_PIXEL_FORMAT_RGB_BAYER_12BPP, ffi::DATA_BITWIDTH_E_DATA_BITWIDTH_12),
+        RawBits::Bits14 => (ffi::PIXEL_FORMAT_E_PIXEL_FORMAT_RGB_BAYER_14BPP, ffi::DATA_BITWIDTH_E_DATA_BITWIDTH_14),
+        RawBits::Bits16 => (ffi::PIXEL_FORMAT_E_PIXEL_FORMAT_RGB_BAYER_16BPP, ffi::DATA_BITWIDTH_E_DATA_BITWIDTH_16),
     }
 }
 
@@ -390,7 +392,7 @@ mod tests {
         SensorConfig {
             driver: "/usr/lib/sensors/libsns_imx335ex.so".into(),
             object: "stSnsImx335Obj".into(),
-            raw_bits: 10,
+            raw_bits: RawBits::Bits10,
             lanes: [0, 1, 2, 3],
             width: 1920,
             height: 1080,

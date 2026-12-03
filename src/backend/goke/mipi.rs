@@ -6,7 +6,7 @@ use std::mem::{size_of, zeroed};
 
 use goke_sys as ffi;
 
-use crate::sensor::SensorConfig;
+use crate::sensor::{RawBits, SensorConfig};
 use crate::Error;
 
 const DEVICE: &std::ffi::CStr = c"/dev/mipi";
@@ -68,9 +68,11 @@ fn dev_attr(sensor: &SensorConfig) -> ffi::combo_dev_attr_t {
     attr.img_rect = ffi::img_rect_t { x: 0, y: 0, width: sensor.width, height: sensor.height };
     let mipi = unsafe { &mut attr.__bindgen_anon_1.mipi_attr };
     mipi.input_data_type = match sensor.raw_bits {
-        8 => ffi::data_type_t_DATA_TYPE_RAW_8BIT,
-        12 => ffi::data_type_t_DATA_TYPE_RAW_12BIT,
-        _ => ffi::data_type_t_DATA_TYPE_RAW_10BIT,
+        RawBits::Bits8 => ffi::data_type_t_DATA_TYPE_RAW_8BIT,
+        RawBits::Bits10 => ffi::data_type_t_DATA_TYPE_RAW_10BIT,
+        RawBits::Bits12 => ffi::data_type_t_DATA_TYPE_RAW_12BIT,
+        RawBits::Bits14 => ffi::data_type_t_DATA_TYPE_RAW_14BIT,
+        RawBits::Bits16 => ffi::data_type_t_DATA_TYPE_RAW_16BIT,
     };
     mipi.wdr_mode = ffi::mipi_wdr_mode_t_MIPI_WDR_MODE_NONE;
     mipi.lane_id = sensor.lanes;

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer};
 
-use super::{Bayer, SensorConfig};
+use super::{Bayer, RawBits, SensorConfig};
 use crate::Error;
 
 /// Where OpenIPC installs the sensor drivers
@@ -39,7 +39,7 @@ struct SensorSection {
 #[derive(Default, Deserialize)]
 struct ModeSection {
     input_mode: Option<String>,
-    raw_bitness: Option<u32>,
+    raw_bitness: Option<RawBits>,
 }
 
 #[derive(Deserialize)]
@@ -81,7 +81,8 @@ impl SensorConfig {
     /// Parses an OpenIPC sensor profile, the format majestic reads.
     ///
     /// Only the keys needed for a linear MIPI sensor are read, other modes
-    /// are rejected. `DevRect_x`/`DevRect_y` are ignored like majestic does:
+    /// are rejected. Without `[mode]` `raw_bitness`, the sensor is taken as
+    /// 10-bit. `DevRect_x`/`DevRect_y` are ignored like majestic does:
     /// the MIPI and ISP windows start at 0,0. A driver given without a
     /// directory (`DllFile=libsns_imx335ex.so`) is taken from
     /// `/usr/lib/sensors`, where OpenIPC installs them.
@@ -98,10 +99,6 @@ impl SensorConfig {
         if let Some(input) = profile.mode.input_mode.filter(|input| input != "INPUT_MODE_MIPI") {
             return Err(config_error(format!("only MIPI sensors are supported, not {input}")));
         }
-        let raw_bits = profile.mode.raw_bitness.unwrap_or(10);
-        if !matches!(raw_bits, 8 | 10 | 12) {
-            return Err(config_error(format!("unsupported raw bitness {raw_bits}")));
-        }
 
         let driver = profile.sensor.driver;
         let driver = if driver.components().count() == 1 {
@@ -113,7 +110,7 @@ impl SensorConfig {
         Ok(Self {
             driver,
             object: profile.sensor.object,
-            raw_bits,
+            raw_bits: profile.mode.raw_bitness.unwrap_or(RawBits::Bits10),
             lanes: profile.mipi.lanes,
             width: profile.vi_dev.width,
             height: profile.vi_dev.height,
@@ -156,7 +153,7 @@ FullLinesStd=1375
         assert_eq!(cfg, SensorConfig {
             driver: PathBuf::from("/usr/lib/sensors/libsns_imx335ex.so"),
             object: "stSnsImx335Obj".to_string(),
-            raw_bits: 10,
+            raw_bits: RawBits::Bits10,
             lanes: [0, 1, 2, 3],
             width: 1920,
             height: 1080,
@@ -181,6 +178,20 @@ FullLinesStd=1375
         ));
         let bayer = IMX335.replace("BAYER_RGGB", "BAYER_XXXX");
         assert!(SensorConfig::from_openipc_ini(&bayer).is_err());
+        let bits = IMX335.replace("raw_bitness=10", "raw_bitness=11");
+        assert!(matches!(
+            SensorConfig::from_openipc_ini(&bits),
+            Err(Error::SensorConfig { reason }) if reason.contains("raw bit depth 11")
+        ));
+    }
+
+    #[test]
+    fn parses_all_raw_bit_depths() {
+        for bits in [8, 10, 12, 14, 16] {
+            let profile = IMX335.replace("raw_bitness=10", &format!("raw_bitness={bits}"));
+            let cfg = SensorConfig::from_openipc_ini(&profile).unwrap();
+            assert_eq!(cfg.raw_bits.bits(), bits);
+        }
     }
 
     #[test]
@@ -188,6 +199,6 @@ FullLinesStd=1375
         let start = IMX335.find("[mode]").unwrap();
         let end = IMX335.find("[mipi]").unwrap();
         let profile = format!("{}{}", &IMX335[..start], &IMX335[end..]);
-        assert_eq!(SensorConfig::from_openipc_ini(&profile).unwrap().raw_bits, 10);
+        assert_eq!(SensorConfig::from_openipc_ini(&profile).unwrap().raw_bits, RawBits::Bits10);
     }
 }
