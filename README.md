@@ -1,39 +1,101 @@
-Install cross tool:
+# rusty-rockit
+
+Safe Rust bindings to the media processing (MPI) libraries of IP camera SoCs:
+memory buffer pools, camera input (VI), scaling and conversion (VPSS) and H.264/HEVC
+encoding (VENC). One API, two backends:
+
+| Backend | SoCs | Cargo features | Rust target |
+|---|---|---|---|
+| Rockchip Rockit | RV1103, RV1106 | `rockit`, `aiq` (ISP control with rkaiq) | `armv7-unknown-linux-gnueabihf` |
+| Goke | GK7205V200, GK7205V300 (OpenIPC) | `goke`, `openipc` (sensor profiles) | `armv7-unknown-linux-musleabi` |
+
+Exactly one backend has to be enabled, there is no default.
+
+The examples are built with [cross](https://github.com/cross-rs/cross):
 
 ``` sh
 cargo install cross
 ```
 
-Build examples:
+## Rockchip RV1103/RV1106
 
 ``` sh
-cross build --release --examples --target armv7-unknown-linux-gnueabihf
+make examples
+# or
+cross build --release --examples --features aiq --target armv7-unknown-linux-gnueabihf
 ```
 
-Copy an example to your rv1103/rv1106 mini computer:
+The vendor libraries in `rockit-sys/vendor` are built for uClibc, so the examples are
+linked with Rockchip's uClibc toolchain (see `Containerfile.armv7-unknown-linux-gnueabihf`)
+and run on a uClibc root filesystem such as the Luckfox Pico SDK's.
+
+> [!NOTE]
+> There are plans to migrate the Rockchip backend to glibc, so the examples also run
+> on glibc-based firmware such as OpenIPC's RV1103/RV1106 images.
+
+Copy an example to the board, run it and play the saved stream:
 
 ``` sh
 scp target/armv7-unknown-linux-gnueabihf/release/examples/test_camera_encoder root@<ip-addr>:/root/
-```
+ssh root@<ip-addr> ./test_camera_encoder
 
-Ssh into it and run the example:
-
-``` sh
-./test_camera_encoder
-```
-
-Now you can download saved stream and play it:
-
-``` sh
 scp root@<ip-addr>:/root/test-stream.h264 ./test-stream.h264
-
 ffplay -vf "setpts=1.0*N/FRAME_RATE/TB" test-stream.h264
 ```
 
+The kernel sets up the sensor from the device tree, so there is nothing to configure:
+`RockitMpi::init()` is enough.
+
+## Goke GK7205V200/V300 (OpenIPC)
+
+``` sh
+make goke-examples
+# or
+cross build --release --examples --features openipc --target armv7-unknown-linux-musleabi
+```
+
+The program links against the vendor libraries in `goke-sys/vendor`; OpenIPC
+installs the same libraries in `/usr/lib`. They are built for uClibc while OpenIPC
+runs musl, and `goke-sys` provides the few uClibc symbols they need.
+
+Only one process can use the MPI, so stop majestic first. Copy the example with
+`scp -O` (OpenIPC's dropbear has no SFTP) and pass the sensor profile of the camera:
+
+``` sh
+scp -O target/armv7-unknown-linux-musleabi/release/examples/test_vi_vpss root@<ip-addr>:/tmp/
+ssh root@<ip-addr>
+/etc/init.d/S95majestic stop
+/tmp/test_vi_vpss -s /etc/sensors/imx335_fps.ini -e /tmp/vpss.h264
+```
+
+### Sensor
+
+On Goke the application brings the sensor up: it loads the sensor driver library,
+configures the MIPI receiver and starts the ISP. So the backend needs a
+`SensorConfig`, which also sizes the buffer pools that VI and VPSS use. It can be
+written out or, with the `openipc` feature, parsed from an OpenIPC sensor profile
+(`/etc/sensors/*.ini`):
+
+``` rust
+let profile = std::fs::read_to_string("/etc/sensors/imx335_fps.ini")?;
+let sensor = SensorConfig::from_openipc_ini(&profile)?;
+let mpi = RockitMpi::init_with_config(&MpiConfig { sensor: Some(sensor) })?;
+```
+
+Without a sensor, VENC and memory buffers still work, but there is no camera and no
+VPSS. `SensorConfig` and `MpiConfig::sensor` only exist with the `goke` backend.
+
+### Differences from Rockit
+
+- VPSS supports only NV12, and channel 0 can't scale: it outputs at the group size.
+  `VpssGroup::channel` picks channel 1 or 2 for a scaled output.
+- VPSS output buffers come from the common pool reserved at init, enough for two
+  channels.
+
 ## Camera usage
 
-A camera is a VI device. Rockit binds a single pipe to it, with the same id as the
-device, so `Camera::pipe()` takes no arguments. Channels are created on that pipe:
+A camera is a VI device with a single pipe, which has the same id as the device, so
+`Camera::pipe()` takes no arguments. Channels are created on that pipe:
 
 ``` rust
 let mpi = RockitMpi::init()?;
@@ -73,13 +135,22 @@ the heap, VI channels produce a test pattern, VPSS converts/scales frames and VE
 replays pre-encoded clips.
 
 ``` sh
-cargo build --examples
-cargo run --example test_simple_encoder -- -o /tmp/out.h264
-cargo test --workspace
+cargo build --examples --features aiq
+cargo run --example test_simple_encoder --features aiq -- -o /tmp/out.h264
+cargo test --workspace --features rusty-rockit/aiq
 ```
 
 or `make host` / `make host-test`. Set `ROCKIT_STUB_VI_FPS` to change the fake
 camera frame rate (`0` disables pacing).
+
+There is no fake Goke library: on the host `goke-sys` only generates the bindings,
+so the Goke backend's unit tests run, but nothing that calls into the MPI links:
+
+``` sh
+cargo test -p rusty-rockit --features openipc --lib
+```
+
+The bindings are generated with bindgen, which needs libclang on the host.
 
 ### Fake encoder output
 
@@ -95,5 +166,5 @@ an IDR with parameter sets every 30 frames. The image doesn't follow the VENC in
 - `ROCKIT_STUB_VENC_SOURCE=synthetic` switches to small non-decodable packets
   derived from the input frames with an IDR every configured GOP (used by the tests).
 - The clips are generated by `rockit-stub/clips/generate.sh` and embedded with the
-  default `clips` feature of `rockit-stub` (about 1.6 MB). `cargo build -p rockit-stub` also produces
-a standalone `librockit.so` for use outside of Rust.
+  default `clips` feature of `rockit-stub` (about 1.6 MB). `cargo build -p rockit-stub`
+  also produces a standalone `librockit.so` for use outside of Rust.
