@@ -1,5 +1,6 @@
-//! The camera sensor, for backends that bring it up themselves (Goke). Rockit
-//! finds its sensor through V4L2 and ignores it.
+//! The camera sensor, which the application brings up on Goke. Only built
+//! with the `goke` backend: on Rockchip the kernel sets up the sensor from the
+//! device tree, there's nothing to configure.
 //!
 //! A [`SensorConfig`] can be built directly, or, with the `openipc` feature,
 //! parsed from an OpenIPC sensor profile (`/etc/sensors/*.ini`) with

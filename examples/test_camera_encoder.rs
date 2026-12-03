@@ -102,10 +102,10 @@ fn main() {
 
     log::info!("Creating MPI context...");
     #[cfg(feature = "openipc")]
-    let sensor = common::load_sensor(args.sensor_config.as_deref());
+    let config = MpiConfig { sensor: common::load_sensor(args.sensor_config.as_deref()) };
     #[cfg(not(feature = "openipc"))]
-    let sensor = None;
-    let rockit_sys = RockitMpi::init_with_config(&MpiConfig { sensor }).expect("Rockit");
+    let config = MpiConfig::default();
+    let rockit_sys = RockitMpi::init_with_config(&config).expect("Rockit");
     let mut encoder = CameraEncoder::new(
         &rockit_sys, camera_id, &prepare_encoder_config(&args)
     )

@@ -20,8 +20,9 @@ rockit = ["dep:rockit-sys", "rockit-sys/mpi"]
 aiq = ["rockit", "rockit-sys/aiq"]
 # Backend: Goke GK7205V200/V300 MPI (OpenIPC), target armv7-unknown-linux-musleabi
 goke = ["dep:goke-sys", "goke-sys/mpi", "goke-sys/isp", "dep:libc"]
-# Parsing OpenIPC sensor profiles: sensor::SensorConfig::from_openipc_ini
-openipc = ["dep:serde", "dep:config", "dep:rust-ini"]
+# Parsing OpenIPC sensor profiles: sensor::SensorConfig::from_openipc_ini.
+# Goke only, Rockchip has no sensor configuration.
+openipc = ["goke", "dep:serde", "dep:config", "dep:rust-ini"]
 
 [dependencies]
 env_logger = "0.11"

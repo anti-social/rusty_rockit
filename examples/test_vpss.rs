@@ -41,10 +41,10 @@ fn main() {
 fn run() -> Result<(), rusty_rockit::Error>{
     let args: Args = argh::from_env();
     #[cfg(feature = "openipc")]
-    let sensor = common::load_sensor(args.sensor_config.as_deref());
+    let config = MpiConfig { sensor: common::load_sensor(args.sensor_config.as_deref()) };
     #[cfg(not(feature = "openipc"))]
-    let sensor = None;
-    let mpi = RockitMpi::init_with_config(&MpiConfig { sensor })?;
+    let config = MpiConfig::default();
+    let mpi = RockitMpi::init_with_config(&config)?;
 
     let pixel_format = match args.format {
         Format::Nv12 => PixelFormat::Nv12,

@@ -18,7 +18,9 @@ pub mod encoder;
 pub use encoder::{CameraEncoder, SimpleEncoder};
 pub mod mb;
 use mb::MemBufferPool;
+#[cfg(feature = "goke")]
 pub mod sensor;
+#[cfg(feature = "goke")]
 pub use sensor::SensorConfig;
 pub mod venc;
 use venc::{VencChannel, VencConfig};
@@ -81,7 +83,8 @@ pub enum Error {
     Mpi { err: MpiErr },
     #[snafu(display("Not supported by the backend: {what}"))]
     Unsupported { what: &'static str },
-    /// An OpenIPC sensor profile that can't be used (`openipc` feature)
+    /// A sensor configuration that can't be used (Goke)
+    #[cfg(feature = "goke")]
     #[snafu(display("Sensor configuration: {reason}"))]
     SensorConfig { reason: String },
     #[snafu(display("{what}: {message}"))]
@@ -183,10 +186,12 @@ impl Drop for AcquiredResource {
 /// MPI setup that has to be decided before anything is created
 #[derive(Clone, Debug, Default)]
 pub struct MpiConfig {
-    /// Goke: the camera sensor. VI takes its buffers from common pools that
-    /// are sized for it at init. Without a sensor there are no common pools
-    /// and no camera, VENC and memory buffers still work.
-    /// Rockit: ignored, the sensor is found through V4L2.
+    /// The camera sensor, which the application brings up on Goke (Rockit
+    /// finds it through V4L2, set up by the kernel). VI and VPSS take their
+    /// buffers from common pools that are sized for it at init. Without a
+    /// sensor there are no common pools, no camera and no VPSS; VENC and
+    /// memory buffers still work.
+    #[cfg(feature = "goke")]
     pub sensor: Option<SensorConfig>,
 }
 

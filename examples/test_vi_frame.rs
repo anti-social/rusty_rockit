@@ -39,10 +39,10 @@ fn main() {
     let camera_id = args.camera_id.try_into().expect("Camera id");
 
     #[cfg(feature = "openipc")]
-    let sensor = common::load_sensor(args.sensor_config.as_deref());
+    let config = MpiConfig { sensor: common::load_sensor(args.sensor_config.as_deref()) };
     #[cfg(not(feature = "openipc"))]
-    let sensor = None;
-    let mpi = RockitMpi::init_with_config(&MpiConfig { sensor }).expect("MPI init");
+    let config = MpiConfig::default();
+    let mpi = RockitMpi::init_with_config(&config).expect("MPI init");
     let cam = mpi.camera(camera_id).expect("Camera");
     let pipe = cam.pipe();
     let channel = pipe.create_channel(0, args.width, args.height).expect("Camera channel");
