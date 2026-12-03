@@ -1,2 +1,6 @@
 [target.armv7-unknown-linux-gnueabihf]
 linker = "arm-rockchip830-linux-uclibcgnueabihf-gcc"
+
+# Goke (OpenIPC): link dynamically against the camera's musl and vendor libraries
+[target.armv7-unknown-linux-musleabi]
+rustflags = ["-C", "target-feature=-crt-static"]

@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use argh::{FromArgs, FromArgValue};
-use rusty_rockit::{CameraEncoder, PixelFormat, RockitMpi};
+use rusty_rockit::{CameraEncoder, MpiConfig, PixelFormat, RockitMpi};
+
+#[cfg(feature = "openipc")]
+mod common;
+#[cfg(feature = "aiq")]
 use rusty_rockit::aiq::AiqContext;
 use rusty_rockit::venc::{
     Codec, H26xRateControl, H264Profile, HevcProfile, VencConfig
@@ -34,6 +38,10 @@ pub struct Args {
     /// output file
     #[argh(option, short = 'o')]
     output_file: Option<PathBuf>,
+    #[cfg(feature = "openipc")]
+    /// sensor profile, OpenIPC INI (Goke), e.g. /etc/sensors/imx335_fps.ini
+    #[argh(option, short = 's')]
+    sensor_config: Option<PathBuf>,
 }
 
 #[derive(Debug, FromArgValue)]
@@ -84,12 +92,20 @@ fn main() {
             CodecKind::Hevc => Path::new("test-stream.hevc"),
         });
 
-    log::info!("Starting AIQ...");
-    let aiq_ctx = AiqContext::init(camera_id, None).expect("AIQ context");
-    let _aiq_ctx = aiq_ctx.start().expect("AIQ start");
+    // Rockit runs the ISP separately, other backends as part of the camera
+    #[cfg(feature = "aiq")]
+    let _aiq_ctx = {
+        log::info!("Starting AIQ...");
+        let aiq_ctx = AiqContext::init(camera_id, None).expect("AIQ context");
+        aiq_ctx.start().expect("AIQ start")
+    };
 
     log::info!("Creating MPI context...");
-    let rockit_sys = RockitMpi::init().expect("Rockit");
+    #[cfg(feature = "openipc")]
+    let config = MpiConfig { sensor: common::load_sensor(args.sensor_config.as_deref()) };
+    #[cfg(not(feature = "openipc"))]
+    let config = MpiConfig::default();
+    let rockit_sys = RockitMpi::init_with_config(&config).expect("Rockit");
     let mut encoder = CameraEncoder::new(
         &rockit_sys, camera_id, &prepare_encoder_config(&args)
     )

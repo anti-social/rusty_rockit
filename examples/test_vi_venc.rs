@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use argh::{FromArgs, FromArgValue};
-use rusty_rockit::{PixelFormat, RockitMpi};
+use rusty_rockit::{MpiConfig, PixelFormat, RockitMpi};
+
+#[cfg(feature = "openipc")]
+mod common;
+#[cfg(feature = "aiq")]
 use rusty_rockit::aiq::AiqContext;
 use rusty_rockit::venc::{
     Codec, H26xRateControl, H264Profile, HevcProfile, StreamFrame, VencConfig
@@ -22,6 +26,13 @@ pub struct Args {
     /// output file
     #[argh(option, short = 'o')]
     output_file: Option<PathBuf>,
+    /// number of frames to encode
+    #[argh(option, short = 'n', default = "30")]
+    frames: usize,
+    #[cfg(feature = "openipc")]
+    /// sensor profile, OpenIPC INI (Goke), e.g. /etc/sensors/imx335_fps.ini
+    #[argh(option, short = 's')]
+    sensor_config: Option<PathBuf>,
 }
 
 #[derive(Debug, FromArgValue)]
@@ -64,12 +75,20 @@ fn main() {
             Encoder::Hevc => Path::new("test-stream.hevc"),
         });
 
-    log::info!("Starting AIQ...");
-    let aiq_ctx = AiqContext::init(camera_id, None).expect("AIQ context");
-    let _aiq_ctx = aiq_ctx.start().expect("AIQ start");
+    // Rockit runs the ISP separately, other backends as part of the camera
+    #[cfg(feature = "aiq")]
+    let _aiq_ctx = {
+        log::info!("Starting AIQ...");
+        let aiq_ctx = AiqContext::init(camera_id, None).expect("AIQ context");
+        aiq_ctx.start().expect("AIQ start")
+    };
 
     log::info!("Creating MPI context...");
-    let rockit_sys = RockitMpi::init().expect("Rockit");
+    #[cfg(feature = "openipc")]
+    let config = MpiConfig { sensor: common::load_sensor(args.sensor_config.as_deref()) };
+    #[cfg(not(feature = "openipc"))]
+    let config = MpiConfig::default();
+    let rockit_sys = RockitMpi::init_with_config(&config).expect("Rockit");
 
     let cam = rockit_sys.camera(camera_id).expect("Camera device");
 
@@ -93,7 +112,7 @@ fn main() {
 
         let mut file = File::create(output_filename).expect("Create file");
 
-        for i in 0..30 {
+        for i in 0..args.frames {
             let stream = enc_channel.get_stream(&mut frame, Duration::from_millis(100))
                 .expect("Encoder stream");
             let packet_data = stream.data().expect("Packet data");

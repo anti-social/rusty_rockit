@@ -1,0 +1,23 @@
+[package]
+name = "goke-sys"
+version = "0.1.0"
+edition = "2024"
+description = "Raw bindings to the Goke GK7205V200/V300 media processing (MPI) and ISP libraries"
+links = "gk_api"
+
+[lib]
+# Doc comments are copied from C headers by bindgen and aren't valid Rust
+doctest = false
+
+[features]
+default = ["mpi", "isp"]
+# SYS, VB, VI, VPSS, VENC, RGN
+mpi = []
+# ISP, AE, AWB and the MIPI receiver ioctl types
+isp = ["mpi"]
+
+[dependencies]
+
+[build-dependencies]
+bindgen = "0.72.1"
+cc = "1.2"

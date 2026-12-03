@@ -28,6 +28,9 @@ pub struct Args {
     /// output file
     #[argh(option, short = 'o')]
     output_file: Option<PathBuf>,
+    /// number of frames to encode
+    #[argh(option, short = 'n', default = "30")]
+    frames: usize,
 }
 
 #[derive(Debug, FromArgValue)]
@@ -84,13 +87,21 @@ fn main() {
         .expect("Buffer pool");
     let buf_size = args.width as u32 * args.height as u32 * 3 / 2;
     let mut mem_buffer = buffer_pool.get_buffer(buf_size).expect("Mem buffer");
-    {
-        let data = mem_buffer.data_mut().expect("Buffer data");
-        data.fill(128);
-    }
-    let mut frame = mem_buffer.new_frame(PixelFormat::Nv12, args.width, args.height);
     let mut enc_frame = StreamFrame::new();
-    for i in 0..30 {
+    for i in 0..args.frames {
+        // A diagonal luma gradient moving right by 8 pixels per frame, neutral chroma
+        {
+            let width = args.width as usize;
+            let luma_size = width * args.height as usize;
+            let data = mem_buffer.data_mut().expect("Buffer data");
+            let (luma, chroma) = data.split_at_mut(luma_size);
+            for (n, y) in luma.iter_mut().enumerate() {
+                let (row, col) = (n / width, n % width);
+                *y = (row + col).wrapping_sub(i * 8) as u8;
+            }
+            chroma.fill(128);
+        }
+        let mut frame = mem_buffer.new_frame(PixelFormat::Nv12, args.width, args.height);
         enc_channel.send_frame(&mut frame, Duration::from_millis(100)).expect("Send frame");
 
             let stream = enc_channel.get_stream(&mut enc_frame, Duration::from_millis(100))

@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use rusty_rockit::venc::{Codec, H26xRateControl, H264Profile, HevcProfile, VencConfig};
-use rusty_rockit::{Error, PixelFormat, RockitErr, RockitMpi, ffi};
+use rusty_rockit::{Error, MpiErr, PixelFormat, RockitMpi, ffi};
 
 unsafe extern "C" {
     fn rockit_stub_reset();
@@ -121,7 +121,7 @@ pub fn assert_rockit_err<T>(
     result: Result<T, Error>, module: ffi::rkMOD_ID_E, code: ffi::rkEN_ERR_CODE_E,
 ) {
     match result {
-        Err(Error::Rockit { err: RockitErr { id, level, module: m } }) => {
+        Err(Error::Mpi { err: MpiErr { id, level, module: m } }) => {
             assert_eq!((m, level, id), (module, ffi::rkERR_LEVEL_E_RK_ERR_LEVEL_ERROR, code));
         }
         Err(e) => panic!("expected rockit error, got {e:?}"),
